@@ -1,33 +1,83 @@
-# Adversary Emulation Playbooks
+# An adversary emulation playbook that cannot be run twice by two different people is a war story with formatting
 
-An adversary emulation playbook that cannot be run twice by two different people is not a playbook -- it is a war story with formatting. That is my working standard after twelve years of running attack chains against telecom-scale estates: the value of emulation is not that an attack happened, it is that an attack is reproducible, its telemetry is predictable, and a defender can be held to a specific answer about whether they saw it. The industry treats emulation as theater for attack demonstrations. I treat it as the only honest instrument for measuring whether a detection program works, because a pentest report proves a vulnerability once, while a playbook proves a detection either every time or never.
+The value of emulation is not that an attack happened -- it is that an attack is reproducible, its telemetry is predictable, and a defender can be held to a specific answer about whether they saw it. The industry treats emulation as theater for attack demonstrations. I treat it as the only honest instrument for measuring whether a detection program works, because a pentest report proves a vulnerability once, while a playbook proves a detection either every time or never. That distinction has a hard engineering edge: reproducibility means preconditions, commands, expected outputs, expected telemetry, and cleanup -- stated precisely enough that the second run tests the environment, not the operator's memory. This repo holds the playbooks I run against telecom-scale estates, and this document is the reasoning that shaped them.
 
 ## The playbook is a contract, not a script
 
-Every playbook here carries a fixed skeleton, and the skeleton is the point. Objective, ATT&CK technique chain with expected telemetry per step, preconditions, execution steps with commands and expected outputs, detection validation points, and cleanup as a named step. The preconditions section is what separates engineering from storytelling: access, infrastructure, logging state, and permissions are stated before anything runs, so when a step fails you know whether the technique failed or the environment was not prepared. The second-order meaning is organizational. A playbook with stated preconditions creates an obligation on the blue side to have the environment ready, which surfaces the logging gaps before the exercise instead of during it. Half the "detection gaps" discovered in purple exercises are really preparation gaps that a preconditions section would have caught a week earlier, at the cost of an email instead of a war room.
+Every playbook here carries a fixed skeleton, and the skeleton is the point: objective, ATT&CK technique chain with expected telemetry per step, preconditions, execution steps with exact commands, detection validation points, and cleanup as a named step. The preconditions section is what separates engineering from storytelling. Access, infrastructure state, logging state, and permissions are stated before anything runs, so when a step fails you know whether the technique failed or the environment was not prepared. A concrete skeleton for the credential-access stage:
+
+```
+# playbook: kerberoast -> offline crack -> service takeover
+objective: demonstrate T1558.003 detection and service-account hygiene
+preconditions:
+  - domain-joined test host, one standard user credential
+  - Sysmon with Event ID 1, 3, 10 loaded on the test host
+  - Security event channel 4769 forwarded to SIEM
+  - written approval for up to 3 service account TGS requests
+steps:
+  - id: 1
+```
+cmd: GetUserSPNs.py corp.local/rjones:'<test-pass>' -request -outputfile roast.kirbi
+expect: Kirbi file contains TGS with etype 23 for one listed SPN
+telemetry: Security 4769, service name = listed SPN, encryption 0x17
+detection_validate: sigma rule "kerberoast_rc4_activity" fires
+```
+  - id: 2
+```
+cmd: hashcat -m 13100 roast.hash <wordlist> -r rules/dive.rule
+expect: one weak service credential recovered
+telemetry: none (offline) -- document explicitly
+```
+cleanup:
+  - delete roast.kirbi, note hashes destroyed, no artifacts on target
+```
+
+The `telemetry: none` line on the offline step is doing real work: it tells the blue team the operation deliberately has no network telemetry, so silence during that step is expected and not a gap. The second-order meaning is organizational. A playbook with stated preconditions creates an obligation on the blue side to have the environment ready, which surfaces logging gaps a week early at the cost of an email instead of a war room. Half the "detection gaps" discovered in purple exercises are preparation gaps that a preconditions section would have caught. And the precondition check is a script, not a claim -- it runs before step 1 and aborts the exercise on failure:
+
+```
+:: precondition check (run on test host before any technique)
+wevtutil el | findstr /i sysmon                         && echo SYSMON_CHANNEL_OK
+wevtutil qe Microsoft-Windows-Sysmon/Operational /c:1 /f:text >nul 2>&1 && echo SYSMON_LIVE
+auditpol /get /subcategory:"Process Creation" | findstr /i "Success"
+reg query HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell /v EnableScriptBlockLogging
+:: any line that fails = environment not prepared; abort and file
+:: a preparation ticket, not a detection ticket
+```
+
+A precondition script converts "we thought logging was on" from a post-mortem sentence into a pre-flight failure with an owner. The second time an exercise aborts on a broken agent, the organization starts monitoring agent health as a first-class metric -- which is the quiet way emulation programs improve the estate without testing anything.
 
 ## Expected telemetry is the actual deliverable
 
-The most under-appreciated field in any playbook is the per-step list of what the defender should have seen and in which log. When I execute T1059.001 via a suspicious parent-child pair, the playbook states the event channel, the event ID, the fields that should carry the signal, and the noise profile around it. This converts the exercise from "did you catch me" -- which devolves into argument -- into "here are five specific events; show me yours." The second-order effect is that it audits the pipeline, not just the analyst. If the event never landed in the SIEM, the exercise found an onboarding failure, not a detection failure, and those two problems have different owners, different budgets, and completely different fixes. Programs that skip this step routinely tune detections that were never receiving data, which is tuning theater.
+The most under-appreciated field in any playbook is the per-step list of what the defender should have seen, in which log, with which fields. When I execute a suspicious parent-child PowerShell chain, the playbook states the channel (`Microsoft-Windows-PowerShell/Operational`), the event IDs (4103 module logging, 4104 scriptblock), the fields that carry signal (`ScriptBlockText` fragments, `HostApplication`), and the noise profile around them. This converts the exercise from "did you catch me" -- which devolves into argument -- into "here are five specific events; show me yours." The second-order effect audits the pipeline, not the analyst. If the event never landed in the SIEM, the exercise found an onboarding failure, not a detection failure, and those two problems have different owners, budgets, and fixes. Programs that skip this step routinely tune detections that were never receiving data, which is tuning theater.
 
 ## Emulate the human, not the tool
 
-Every chain in this collection assumes the two-variant rule: run the technique the way the public tool does it, then run it the way a careful human would. C2 frameworks stamp their fingerprints into everything -- default jitter, default user agents, predictable callback intervals -- and detections tuned against tool behavior produce teams who are confident and defenseless. The human variant uses the same technique through different mechanisms: a different injection variant, a different LOLBin, a slower cadence. The lesson this teaches is uncomfortable and necessary: most detections in most SOCs are tool detections wearing technique costumes. When the human variant sails through a SOC that blocked the tool variant, the program has learned where its real boundary is, and that knowledge is worth more than the entire exercise budget.
+Every chain here follows the two-variant rule: run the technique the way the public tool does it, then run it the way a careful human would. Tools stamp fingerprints into everything -- default jitter, default user agents, predictable callback intervals, compile artifacts. Detections tuned against tool behavior produce teams who are confident and defenseless. The human variant keeps the technique and changes the mechanism: a different process-injection flavor, a different LOLBin (`mshta.exe` instead of `regsvr32.exe`), a slower cadence, credentials used from a host the user actually touches. The lesson is uncomfortable and necessary: most detections in most SOCs are tool detections wearing technique costumes. When the human variant sails through a SOC that blocked the tool variant, the program has learned where its real boundary is, and that knowledge is worth more than the exercise budget. Field note: in a manufacturing-sector engagement, the client's EDR blocked the well-known dump utility on the first run; the same LSASS access via an in-house compiled binary with a stock API sequence went through unimpeded on the second. The playbook format is what made that comparison possible in the same afternoon -- same preconditions, same validation points, one variable changed.
 
 ## The valid-accounts chain is the one that matters
 
-The supply-chain and zero-day flavored chains get the attention, but the chain that runs initial access through valid credentials -- phishing-harvested, sprayed, or simply bought -- is both the most realistic and the most damning. No exploit fires. Every control it defeats was an assumption the organization held: that MFA covers the path it actually takes, that conditional access evaluates what it claims to, that VPN authentication means the session is trusted. Running this chain end to end tells you which of your security spend is protecting against a threat model you do not have. The second-order meaning is budget honesty: organizations fund controls for the attacks that impress them and get breached by the attacks that bore them, and emulation with a valid-accounts chain is the instrument that exposes the difference in a single afternoon.
-
-## Cleanup is a detection problem too
-
-Cleanup is a named step in every playbook because it is the one everyone forgets, and because forgotten artifacts corrupt the next exercise. A persistence key left behind from last quarter's emulation makes this quarter's defender either chase a ghost or, worse, learn to ignore that registry location entirely. I treat cleanup verification with the same rigor as execution: enumerate what was created, verify its removal, and record both lists. The deeper point is that emulations train defenders in pattern, and a stale artifact is training your SOC to disbelieve true positives. If your exercise program manufactures noise, you are running an anti-detection program with a security budget attached.
+Supply-chain and zero-day flavored chains get the attention, but the chain that runs initial access through valid credentials -- phishing-harvested, sprayed, or bought -- is both the most realistic and the most damning. No exploit fires. Every control it defeats was an assumption the organization held: that MFA covers the path it actually takes, that conditional access evaluates what it claims to, that VPN authentication means the session is trusted. Running that chain end to end tells you which of your security spend is protecting against a threat model you do not have. The second-order meaning is budget honesty: organizations fund controls for the attacks that impress them and get breached by the attacks that bore them, and emulation with a valid-accounts chain is the instrument that exposes the difference in a single afternoon.
 
 ## Chains beat technique samples
 
-There is a persistent temptation to emulate one technique at a time, because it is cheaper and easier to schedule. It is also mostly wasted effort. Techniques behave differently inside a chain than they do in isolation: a T1059 execution that is loud on its own becomes quiet when its parent is a legitimate document flow; a credential dump that alerts in a lab vanishes in the noise of a domain where admins legitimately dump for maintenance tooling. Chains produce the realistic context that changes detection behavior, and the playbook format -- objective, preconditions, validation points -- is what makes chains safe to run in production estates. The second-order meaning: detection programs validated technique-by-technique systematically overestimate themselves, because they validated their detections in the easiest possible context. The chain is the honest context, and honesty in context is worth more than coverage in count.
+There is a persistent temptation to emulate one technique at a time, because it is cheaper to schedule. It is also mostly wasted effort. Techniques behave differently inside a chain than in isolation: a T1059 execution that is loud on its own becomes quiet when its parent is a legitimate document flow; a credential dump that alerts in a lab vanishes in the noise of a domain where admins legitimately run dumpers for maintenance. The chain is the honest context. The table below is how I structure a full-chain playbook's validation spine:
 
-## Repeat is the feature
+| Chain step | Technique | Primary artifact | Defender telemetry | Context that changes detection |
+|---|---|---|---|---|
+| foothold | T1566.002 link in mail | URL click, LOLBin spawn | proxy log, 4688 parent=WinWord | parent is legit Office flow |
+| staging | T1105 payload fetch | outbound HTTPS to CDN | proxy, Sysmon EID 3 | domain categorized clean |
+| escalation | T1053.005 scheduled task | schtasks /create | 4698, Sysmon EID 1 | admin task noise high on servers |
+| credential | T1003.001 LSASS read | handle 0x1010 request | Sysmon EID 10 | maintenance tooling noise |
+| impact | T1021 + data staging | admin share access | 5140/5145 share access | legitimate admin workflows |
 
-The final property that makes these playbooks worth maintaining over years is diffability. Run the same chain this quarter and last quarter, and the delta is your detection program's actual progress report: new detections firing, old ones broken by infrastructure changes, telemetry that silently disappeared when an agent was upgraded. Security programs measure themselves in tool purchases; emulation measures them in what actually got seen. Those two numbers diverge every single time, and only one of them is real.
+Detection programs validated technique-by-technique systematically overestimate themselves, because they validated in the easiest possible context. Chains produce the realistic context that changes detection behavior, and the playbook format -- objective, preconditions, validation points -- is what makes chains safe to run in production estates.
+
+## Cleanup and repeatability are detection problems too
+
+Cleanup is a named step because it is the one everyone forgets, and forgotten artifacts corrupt the next exercise: a persistence key left from last quarter's emulation makes this quarter's defender chase a ghost or, worse, learn to ignore that registry location entirely. I verify cleanup with the same rigor as execution -- enumerate what was created, verify removal, record both lists. The deeper point: emulations train defenders in pattern, and a stale artifact trains your SOC to disbelieve true positives. And repeatability is the feature that compounds: run the same chain this quarter and last quarter, and the delta is your detection program's actual progress report -- new detections firing, old ones broken by an agent upgrade, telemetry that silently disappeared. Security programs measure themselves in tool purchases; emulation measures them in what actually got seen. Those two numbers diverge every time, and only one is real.
 
 If your attack chain cannot be run twice and produce the same argument, you have not built a playbook -- you have built a demo, and demos are for selling, not for defending.
+
+---
+
+**Hasan Adibara** -- Pentest Team Lead (MTN Irancell), Red Team Operations, Web & Network Penetration Testing. PTES / OWASP / MITRE ATT&CK.
