@@ -1,0 +1,32 @@
+# Lab recipe: adversary emulation playbook validation exercise
+# Scope: run the POC validator, then execute ONE declared playbook step
+# against a single test VM you own. Nothing here touches production.
+#
+# The playbook contract itself is a process artifact, so docker cannot
+# represent the exercise; the validator runs anywhere python3 runs, and the
+# optional execution stage runs on a Windows test VM. Budget: 20 minutes.
+#
+# Option A (validator only, no VM):
+#   python3 v5-poc/adversary-emulation-playbooks-poc.py
+#   -> VERDICT: playbook NOT RUNNABLE -- blocking defects listed per step
+#
+# Option B (full rehearsal, one Windows 10/11 VM):
+#   1. VM: enable Sysmon with a default SwiftOnSecurity config, verify:
+#        wevtutil el | findstr /i sysmon
+#   2. Enable command-line auditing:
+#        reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System /v ProcessCreationAudit /t REG_DWORD /d 1 /f
+#        auditpol /set /subcategory:"Process Creation" /success:enable
+#   3. Forward Security + Sysmon channels to any collector (WEC or SIEM);
+#      if no SIEM, local Event Viewer is enough for a first rehearsal.
+#   4. Run ONLY step 3 of the sample playbook (process enumeration) and
+#      score the verdict by hand: EID 1 present? parent chain recorded?
+#   5. Cleanup check: list scheduled tasks and files created; verify removal.
+#
+# Placeholder service (keeps docker-compose valid, proves nothing itself):
+services:
+  playbook-registry:
+    image: busybox:1.36
+    command: sh -c "echo playbook registry placeholder; sleep infinity"
+    # The real registry is a git repo holding playbook YAML; mount your copy:
+    # volumes:
+    #   - ./playbooks:/playbooks:ro
