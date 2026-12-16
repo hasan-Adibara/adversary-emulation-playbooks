@@ -54,7 +54,7 @@ reg query HKLM\SOFTWARE\Policies\Microsoft\Windows\PowerShell /v EnableScriptBlo
 
 The most under-appreciated field in any playbook is the per-step list of what the defender should have seen, in which log, with which fields. When I execute a suspicious parent-child PowerShell chain, the playbook states the channel (`Microsoft-Windows-PowerShell/Operational`), the event IDs (4103 module logging, 4104 scriptblock), the fields that carry signal (`ScriptBlockText` fragments, `HostApplication`), and the noise profile around them. This converts the exercise from "did you catch me" into "here are five specific events; show me yours." The effect audits the pipeline, not the analyst. If the event never landed in the SIEM, the exercise found an onboarding failure, not a detection failure, and those two problems have different owners, budgets, and fixes. Programs that skip this step routinely tune detections that were never receiving data -- tuning theater.
 
-## The operator decision path: forks that decide what the exercise proves
+## The decision points: forks that decide what the exercise proves
 
 Fork one, planning the program: emulate the actor everyone is talking about, or the actor who targets your sector? The tempting option is the headline actor -- current reporting, exciting TTPs, a narrative the CISO recognizes. Wrong turn when the sector does not match: a financial-crime crew's tradecraft validates nothing about a telecom estate's real exposure. Start from the actors whose targeting overlaps your sector and your actual technology estate; the headline actor can be a stretch goal, not the opening act. Fork three, the variant fork, and the one that separates serious programs from theater: the tool fires and the detection fires, and the tempting conclusion is "we detect T1003.001." Wrong turn -- you have validated the tool signature, not the technique, and the next real intruder will not be running last quarter's public tool. The two-variant rule exists for exactly this moment: the same chain runs again with the human variant (different LOLBin, different cadence, different account context), and the comparison between the two runs is the exercise's actual result. The discipline across all three forks is the same: decide what question the exercise answers before running it, because an exercise that answers a question nobody asked is entertainment.
 
@@ -90,7 +90,7 @@ Cleanup is a named step because it is the one everyone forgets, and forgotten ar
 
 If your attack chain cannot be run twice and produce the same argument, you have not built a playbook -- you have built a demo, and demos are for selling, not for defending.
 
-## The dialectic: the strongest defense, stated honestly
+## The counterargument: the strongest defense, stated honestly
 
 A purple program that runs emulation well has: technique-to-telemetry mappings validated against the SIEM before the exercise, precondition scripts that assert the environment state each step assumes, a frozen hash and command set for every run so re-runs are byte-identical. Done that way, emulation is falsification science: the defender's claim "we would see this" becomes a testable statement. I have run against two teams built this way, and their detection rates were real.
 
@@ -98,7 +98,7 @@ The bypass evolution against that program: a validated detection mapping covers 
 
 Where does the defense genuinely hold? On the commodity layer. Public-tool emulation validated properly catches most real intrusions,. It cannot hold against what nobody modeled, and pretending otherwise is how programs rot.
 
-## End-to-end trace: one technique, from contract to verdict
+## The whole path once: one technique, from contract to verdict
 
 Follow one artifact: T1003.001, LSASS memory access, run as an emulation step.
 
